@@ -5,3 +5,6 @@ Release/src
 
 # Atmel Studio generated
 *.componentinfo.xml
+
+# mft-arc: local firmware build output (build_firmware.sh <repo> build)
+build/
