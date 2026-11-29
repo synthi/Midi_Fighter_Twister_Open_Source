@@ -28,6 +28,7 @@ enum // native mode SysEx encoder config commands
 	NATIVE_MODE_SYSEX_COMMAND_ENC_INDICATOR_CONFIG = 0x0,
 	NATIVE_MODE_SYSEX_COMMAND_ENC_SWITCH_CONFIG = 0x1,
 	NATIVE_MODE_SYSEX_COMMAND_ENC_INPUT_CONFIG = 0x2,
+	NATIVE_MODE_SYSEX_COMMAND_ENC_RING_FRAME = 0x3,
 };
 
 enum // native mode encoder input modes
@@ -64,6 +65,7 @@ typedef struct
 	native_mode_enc_indicator_config_t enc_indicator_configs[PHYSICAL_ENCODERS];
 	native_mode_enc_switch_config_t enc_switch_configs[PHYSICAL_ENCODERS];
 	native_mode_enc_input_config_t enc_input_configs[PHYSICAL_ENCODERS];
+	uint16_t ring_raw_mask; // bit i: ring i is driven by per-LED frames
 	uint8_t indicator_value_buffer[PHYSICAL_ENCODERS]; // Holds the 7 bit indicator value (native mode)
 } native_mode_state_t;
 
@@ -199,8 +201,19 @@ static bool native_mode_parse_sysex_enc_input_config(uint8_t length, uint8_t *bu
 	return true;
 }
 
+#define NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_RING_FRAME_SIZE 12
+static bool native_mode_parse_sysex_enc_ring_frame(uint8_t length, uint8_t *buffer)
+{
+	if (length < NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_RING_FRAME_SIZE || !is_valid_enc_index(buffer[0]))
+		return false;
+	nm_state.ring_raw_mask |= (uint16_t)(1u << buffer[0]);
+	set_indicator_levels(buffer[0], &buffer[1]);
+	return true;
+}
+
 static void native_mode_reset_encoder_configs(void)
 {
+	nm_state.ring_raw_mask = 0;
 	for (int i = 0; i < PHYSICAL_ENCODERS; i++)
 	{
 		native_mode_reset_enc_indicator_config(i);
@@ -262,6 +275,12 @@ static void native_mode_handle_sysex_enc_config(uint8_t length, uint8_t *buffer)
 			length -= NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_INPUT_CFG_SIZE;
 			buffer += NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_INPUT_CFG_SIZE;
 			break;
+		case NATIVE_MODE_SYSEX_COMMAND_ENC_RING_FRAME:
+			if (!native_mode_parse_sysex_enc_ring_frame(--length, ++buffer))
+				return;
+			length -= NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_RING_FRAME_SIZE;
+			buffer += NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_RING_FRAME_SIZE;
+			break;
 		default:
 			return;
 		}
@@ -295,6 +314,7 @@ bool native_mode_consume_midi_event(uint8_t type, uint8_t channel, uint8_t numbe
 	if (!is_in_range(number, NATIVE_MODE_CC_ENC_POS, NATIVE_MODE_CC_ENC_POS + PHYSICAL_ENCODERS - 1))
 		return false;
 
+	nm_state.ring_raw_mask &= (uint16_t)~(1u << (number - NATIVE_MODE_CC_ENC_POS));
 	nm_state.indicator_value_buffer[number - NATIVE_MODE_CC_ENC_POS] = value;
 	return true;
 }
@@ -304,6 +324,7 @@ bool native_mode_update_encoder_display_single(const uint8_t idx)
 {
 	if (!native_mode_is_active())
 		return false;
+	if (!(nm_state.ring_raw_mask & (1u << idx)))
 	set_encoder_indicator_level(
 		idx, nm_state.indicator_value_buffer[idx],
 		nm_state.enc_indicator_configs[idx].has_detent,

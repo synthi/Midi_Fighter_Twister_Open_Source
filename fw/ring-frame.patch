@@ -1,0 +1,114 @@
+diff -u a/src/display_driver.c b/src/display_driver.c
+--- a/src/display_driver.c	2026-11-29 20:36:51.404124184 +0000
++++ b/src/display_driver.c	2026-11-29 20:36:51.404509177 +0000
+@@ -673,6 +673,31 @@
+ }
+ 
+ 
++
++// Per-LED ring levels (0..127 each, 11 LEDs). Writes the PWM frame buffer directly,
++// recomputing the LED pattern only where a level threshold is crossed.
++void set_indicator_levels(uint8_t encoder, const uint8_t *levels)
++{
++	uint8_t *ptr = display_frame_buffer + ((15-encoder)*2);
++	uint8_t lv[11];
++	for (uint8_t k=0;k<11;++k) lv[k] = (uint8_t)(((uint16_t)levels[k]*NUM_OF_FRAMES) >> 7);
++	uint16_t pattern = 0;
++	uint8_t next = 0;
++	for (uint8_t i=0;i<NUM_OF_FRAMES;++i)
++	{
++		if (i >= next)
++		{
++			pattern = 0; next = NUM_OF_FRAMES;
++			for (uint8_t k=0;k<11;++k)
++				if (lv[k] > i) { pattern |= (uint16_t)(0x8000u >> k); if (lv[k] < next) next = lv[k]; }
++		}
++		ptr[0] |= 0xE3;
++		ptr[0] &= ~(0xE0 & (uint8_t)pattern);
++		ptr[1]  = (uint8_t)~(uint8_t)(pattern >> 8);
++		ptr += 32;
++	}
++}
++
+ /** Sets RGB to active, inactive, or override color for a given encoder
+  *  Inputs:
+  *  encoder			- Which encoder to set RGB color for
+diff -u a/src/display_driver.h b/src/display_driver.h
+--- a/src/display_driver.h	2026-11-29 20:36:51.406140987 +0000
++++ b/src/display_driver.h	2026-11-29 20:36:51.407063769 +0000
+@@ -140,6 +140,7 @@
+ 								      uint8_t detent_color, uint8_t brightness);							
+ 								
+ 	void set_indicator_pattern(uint8_t encoder, uint16_t pattern);
++void set_indicator_levels(uint8_t encoder, const uint8_t *levels);
+ 	void set_indicator_pattern_level(uint8_t encoder, uint16_t pattern, uint8_t brightness);
+ 								
+ 	void run_encoder_animation(uint8_t encoder, uint8_t bank, uint8_t animation, uint8_t color);
+diff -u a/src/native_mode.c b/src/native_mode.c
+--- a/src/native_mode.c	2026-11-29 20:36:51.407912967 +0000
++++ b/src/native_mode.c	2026-11-29 20:36:51.408509177 +0000
+@@ -28,6 +28,7 @@
+ 	NATIVE_MODE_SYSEX_COMMAND_ENC_INDICATOR_CONFIG = 0x0,
+ 	NATIVE_MODE_SYSEX_COMMAND_ENC_SWITCH_CONFIG = 0x1,
+ 	NATIVE_MODE_SYSEX_COMMAND_ENC_INPUT_CONFIG = 0x2,
++	NATIVE_MODE_SYSEX_COMMAND_ENC_RING_FRAME = 0x3,
+ };
+ 
+ enum // native mode encoder input modes
+@@ -64,6 +65,7 @@
+ 	native_mode_enc_indicator_config_t enc_indicator_configs[PHYSICAL_ENCODERS];
+ 	native_mode_enc_switch_config_t enc_switch_configs[PHYSICAL_ENCODERS];
+ 	native_mode_enc_input_config_t enc_input_configs[PHYSICAL_ENCODERS];
++	uint16_t ring_raw_mask; // bit i: ring i is driven by per-LED frames
+ 	uint8_t indicator_value_buffer[PHYSICAL_ENCODERS]; // Holds the 7 bit indicator value (native mode)
+ } native_mode_state_t;
+ 
+@@ -199,8 +201,19 @@
+ 	return true;
+ }
+ 
++#define NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_RING_FRAME_SIZE 12
++static bool native_mode_parse_sysex_enc_ring_frame(uint8_t length, uint8_t *buffer)
++{
++	if (length < NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_RING_FRAME_SIZE || !is_valid_enc_index(buffer[0]))
++		return false;
++	nm_state.ring_raw_mask |= (uint16_t)(1u << buffer[0]);
++	set_indicator_levels(buffer[0], &buffer[1]);
++	return true;
++}
++
+ static void native_mode_reset_encoder_configs(void)
+ {
++	nm_state.ring_raw_mask = 0;
+ 	for (int i = 0; i < PHYSICAL_ENCODERS; i++)
+ 	{
+ 		native_mode_reset_enc_indicator_config(i);
+@@ -262,6 +275,12 @@
+ 			length -= NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_INPUT_CFG_SIZE;
+ 			buffer += NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_INPUT_CFG_SIZE;
+ 			break;
++		case NATIVE_MODE_SYSEX_COMMAND_ENC_RING_FRAME:
++			if (!native_mode_parse_sysex_enc_ring_frame(--length, ++buffer))
++				return;
++			length -= NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_RING_FRAME_SIZE;
++			buffer += NATIVE_MODE_SYSEX_COMMAND_DATA_ENC_RING_FRAME_SIZE;
++			break;
+ 		default:
+ 			return;
+ 		}
+@@ -295,6 +314,7 @@
+ 	if (!is_in_range(number, NATIVE_MODE_CC_ENC_POS, NATIVE_MODE_CC_ENC_POS + PHYSICAL_ENCODERS - 1))
+ 		return false;
+ 
++	nm_state.ring_raw_mask &= (uint16_t)~(1u << (number - NATIVE_MODE_CC_ENC_POS));
+ 	nm_state.indicator_value_buffer[number - NATIVE_MODE_CC_ENC_POS] = value;
+ 	return true;
+ }
+@@ -304,6 +324,7 @@
+ {
+ 	if (!native_mode_is_active())
+ 		return false;
++	if (!(nm_state.ring_raw_mask & (1u << idx)))
+ 	set_encoder_indicator_level(
+ 		idx, nm_state.indicator_value_buffer[idx],
+ 		nm_state.enc_indicator_configs[idx].has_detent,

@@ -140,6 +140,7 @@
 								      uint8_t detent_color, uint8_t brightness);							
 								
 	void set_indicator_pattern(uint8_t encoder, uint16_t pattern);
+void set_indicator_levels(uint8_t encoder, const uint8_t *levels);
 	void set_indicator_pattern_level(uint8_t encoder, uint16_t pattern, uint8_t brightness);
 								
 	void run_encoder_animation(uint8_t encoder, uint8_t bank, uint8_t animation, uint8_t color);

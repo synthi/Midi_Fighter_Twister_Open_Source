@@ -673,6 +673,31 @@ void set_indicator_pattern_level(uint8_t encoder, uint16_t pattern, uint8_t brig
 }
 
 
+
+// Per-LED ring levels (0..127 each, 11 LEDs). Writes the PWM frame buffer directly,
+// recomputing the LED pattern only where a level threshold is crossed.
+void set_indicator_levels(uint8_t encoder, const uint8_t *levels)
+{
+	uint8_t *ptr = display_frame_buffer + ((15-encoder)*2);
+	uint8_t lv[11];
+	for (uint8_t k=0;k<11;++k) lv[k] = (uint8_t)(((uint16_t)levels[k]*NUM_OF_FRAMES) >> 7);
+	uint16_t pattern = 0;
+	uint8_t next = 0;
+	for (uint8_t i=0;i<NUM_OF_FRAMES;++i)
+	{
+		if (i >= next)
+		{
+			pattern = 0; next = NUM_OF_FRAMES;
+			for (uint8_t k=0;k<11;++k)
+				if (lv[k] > i) { pattern |= (uint16_t)(0x8000u >> k); if (lv[k] < next) next = lv[k]; }
+		}
+		ptr[0] |= 0xE3;
+		ptr[0] &= ~(0xE0 & (uint8_t)pattern);
+		ptr[1]  = (uint8_t)~(uint8_t)(pattern >> 8);
+		ptr += 32;
+	}
+}
+
 /** Sets RGB to active, inactive, or override color for a given encoder
  *  Inputs:
  *  encoder			- Which encoder to set RGB color for
