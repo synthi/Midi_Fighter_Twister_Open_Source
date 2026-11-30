@@ -293,6 +293,10 @@ void native_mode_handle_sysex_command(uint8_t length, uint8_t *buffer)
 	if (length == 0)
 		return;
 
+	// Host traffic keeps the panel awake. norns draws through this path, so a
+	//   static arc level must not let the idle timer reach sleep_timeout_minutes.
+	reset_idle_timer();
+
 	switch (*buffer)
 	{
 	case NATIVE_MODE_SYSEX_COMMAND_SET_NATIVE_MODE:
@@ -316,6 +320,8 @@ bool native_mode_consume_midi_event(uint8_t type, uint8_t channel, uint8_t numbe
 
 	nm_state.ring_raw_mask &= (uint16_t)~(1u << (number - NATIVE_MODE_CC_ENC_POS));
 	nm_state.indicator_value_buffer[number - NATIVE_MODE_CC_ENC_POS] = value;
+	// A host position update is activity too, even with the ring on raw frames.
+	reset_idle_timer();
 	return true;
 }
 
